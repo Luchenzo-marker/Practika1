@@ -4,19 +4,18 @@ import numpy as np
 pd.set_option('display.max_columns', None)
 pd.set_option('display.width', 240)
 
-# ---------- 1. Загрузка и подготовка ----------
+# 1. Загрузка и подготовка 
 df = pd.read_csv('students.csv', encoding='utf-8-sig')
-df['Timestamp'] = pd.to_datetime(df['Timestamp'], errors='coerce')
+df['Timestamp']=pd.to_datetime(df['Timestamp'], errors='coerce')
 if 'Amount' in df.columns:
-    df['Amount'] = pd.to_numeric(df['Amount'], errors='coerce')
+    df['Amount']=pd.to_numeric(df['Amount'], errors='coerce')
 
-df = df.sort_values(['ProcessInstanceId', 'EventIndex', 'Timestamp']).reset_index(drop=True)
+df=df.sort_values(['ProcessInstanceId', 'EventIndex', 'Timestamp']).reset_index(drop=True)
 
 for col in ['ActivityName', 'Role', 'Result', 'RequestType', 'EventType']:
     if col in df.columns:
         df[col] = df[col].astype(str).str.strip().replace({'nan': np.nan, 'None': np.nan})
 
-print('ЗАГРУЗКА')
 print(f'Событий: {len(df)}')
 print(f'Процессов: {df["ProcessInstanceId"].nunique()}')
 print('\nУникальные ActivityName:')
@@ -28,7 +27,7 @@ print('\nRole:')
 print(df['Role'].value_counts(dropna=False).to_string())
 
 
-# ---------- 2. Сводка процессов ----------
+#=2. Сводка процессов 
 proc = df.groupby('ProcessInstanceId').agg(
     RequestType=('RequestType', 'first'),
     Amount=('Amount', 'first'),
@@ -37,7 +36,7 @@ proc = df.groupby('ProcessInstanceId').agg(
     End=('Timestamp', 'max'),
     Events=('EventId', 'count'),
 ).reset_index()
-proc['Duration_h'] = (proc['End'] - proc['Start']).dt.total_seconds() / 3600
+proc['Duration_h']=(proc['End'] - proc['Start']).dt.total_seconds() / 3600
 
 seq = (
     df.sort_values(['ProcessInstanceId', 'EventIndex'])
@@ -45,21 +44,21 @@ seq = (
       .apply(lambda x: ' -> '.join(x.astype(str).tolist()))
       .reset_index(name='Sequence')
 )
-proc = proc.merge(seq, on='ProcessInstanceId', how='left')
+proc=proc.merge(seq, on='ProcessInstanceId', how='left')
 
 print('\nСтатусы процессов:')
 print(proc['Result'].value_counts(dropna=False).to_string())
 
 
-# ---------- 3. Возвраты ----------
+# 3. Возвраты 
 ret_mask = df['ActivityName'].eq('Согласование руководителем') & df['Result'].astype(str).str.lower().eq('return')
 return_pids = set(df.loc[df['ActivityName'].eq('Доработка заявки'), 'ProcessInstanceId'])
 return_pids |= set(df.loc[ret_mask, 'ProcessInstanceId'])
 print(f'\nПроцессов с возвратом: {len(return_pids)}')
 
 
-# ---------- 4. Справочники ----------
-mandatory_standard = [
+# 4. Справочники 
+mandatory_standard=[
     'Регистрация заявки', 'Проверка заявки', 'Согласование руководителем',
     'Согласование бюджета', 'Исполнение заявки', 'Завершение',
 ]
@@ -68,7 +67,6 @@ mandatory_contract = [
     'Согласование бюджета', 'Проверка договора', 'Исполнение заявки', 'Завершение',
 ]
 
-# Ожидаемые роли. system допустим на автосоздании задач и авторегистрации.
 allowed_roles = {
     'Регистрация заявки': {'requester', 'system'},
     'Проверка заявки': {'specialist'},
@@ -90,7 +88,7 @@ duration_limits_h = {
 }
 
 
-# ---------- 5. Поиск аномалий ----------
+# 5. Поиск аномалий 
 anomalies = []
 
 def add_anomaly(pid, atype, explanation):
@@ -144,7 +142,7 @@ for _, row in proc.iterrows():
     )
     is_closed = (not comp.empty) or (res in ('fulfilled', 'rejected')) or is_rejected
 
-    # 5.1. Обязательные этапы для успешных (без двойного счёта по договору)
+    # 5.1. Обязательные этапы
     if is_fulfilled:
         mand = mandatory_contract if req == 'contract' else mandatory_standard
         for m in mand:
@@ -158,7 +156,7 @@ for _, row in proc.iterrows():
                     f'Проверить вручную: маршрут процесса и причину пропуска этапа.'
                 )
 
-    # 5.2. Contract без проверки договора (отдельно, без дубля с 5.1)
+    # 5.2. Contract без проверки договора
     if is_fulfilled and req == 'contract' and 'Проверка договора' not in acts_set:
         add_anomaly(
             pid, 'Нет проверки договора',
@@ -196,7 +194,6 @@ for _, row in proc.iterrows():
             req_after.append('Исполнение заявки')
 
             for m in req_after:
-                # если этап был в процессе, но пропал после последней доработки — это обход
                 if m not in seg_acts and m in acts_set:
                     add_anomaly(
                         pid, 'Неполный маршрут после доработки',
@@ -221,14 +218,13 @@ for _, row in proc.iterrows():
         )
 
     # 5.4. Несоответствие роли
-    # На task_created роль system не считаем нарушением (автосоздание задачи).
     seen_role_keys = set()
     for _, ev in g.iterrows():
         act = str(ev['ActivityName'])
         role = str(ev['Role']).strip() if pd.notna(ev['Role']) else ''
         if act not in allowed_roles or not role:
             continue
-        if ev['EventType'] == 'task_created' and role == 'system':
+        if ev['EventType']=='task_created' and role == 'system':
             continue
         if role not in allowed_roles[act]:
             key = (pid, act, role)
@@ -243,7 +239,7 @@ for _, row in proc.iterrows():
                 f'Проверить вручную: права доступа и возможное делегирование.'
             )
 
-        # 5.5. Внеплановая проверка без auditor (только по событиям с заполненной ролью)
+        # 5.5. Внеплановая проверка без auditor
     extra = g[
         g['ActivityName'].eq('Внеплановая проверка')
         & g['Role'].notna()
@@ -311,7 +307,7 @@ for _, row in proc.iterrows():
                 f'Риск: исполнение отклонённой заявки. '
                 f'Проверить вручную: правомерность продолжения.'
             )
-        if is_fulfilled and res != 'rejected':
+        if is_fulfilled and res!='rejected':
             add_anomaly(
                 pid, 'Продолжение после отказа',
                 'В процессе есть Result=rejected, но заявка завершена как fulfilled. '
@@ -337,7 +333,7 @@ for _, row in proc.iterrows():
                 )
 
 
-# ---------- 6. Длительности задач ----------
+# 6. Длительности задач
 tasks = df[df['TaskId'].notna()]
 rows = []
 for tid, tg in tasks.groupby('TaskId'):
@@ -387,7 +383,7 @@ else:
     duration_stats = pd.DataFrame()
 
 
-# ---------- 7. Подозрительные суммы ----------
+# 7. Подозрительные суммы
 if 'Amount' in df.columns:
     amt = proc[['ProcessInstanceId', 'RequestType', 'Amount']].copy()
     amt['Amount'] = pd.to_numeric(amt['Amount'], errors='coerce')
@@ -417,7 +413,7 @@ if 'Amount' in df.columns:
                 )
 
 
-# ---------- 8. Сохранение и итоги ----------
+# 8. Сохранение и итоги
 anom_df = pd.DataFrame(
     anomalies, columns=['ProcessInstanceId', 'AnomalyType', 'Explanation']
 ).drop_duplicates().reset_index(drop=True)
@@ -425,7 +421,6 @@ anom_df = pd.DataFrame(
 anom_df.to_csv('anomalies.csv', index=False, encoding='utf-8-sig')
 task_dur.to_csv('task_durations.csv', index=False, encoding='utf-8-sig')
 
-print('\nИТОГИ')
 print(f'Всего процессов: {len(proc)}')
 print(f'  fulfilled: {(proc["Result"].astype(str).str.lower() == "fulfilled").sum()}')
 print(f'  rejected:  {(proc["Result"].astype(str).str.lower() == "rejected").sum()}')
